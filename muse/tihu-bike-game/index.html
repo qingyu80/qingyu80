@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>醍醐骑自行车</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(180deg, #aee3ff 0%, #e8f7ff 55%, #fff6df 100%);
+    color: #23404d; overflow: hidden; user-select: none; -webkit-user-select: none;
+  }
+  #wrap { height: 100dvh; display: flex; flex-direction: column; align-items: center; padding: 10px; gap: 8px; }
+  h1 { margin: 2px 0 0; font-size: clamp(20px, 4vw, 32px); letter-spacing: .04em; }
+  h1 .bike { display: inline-block; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 0%,100% { transform: translateY(0) rotate(-3deg);} 50% { transform: translateY(-4px) rotate(3deg);} }
+  #hud { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 14px; }
+  .pill { background: rgba(255,255,255,.82); border: 2px solid rgba(35,64,77,.12); border-radius: 999px; padding: 4px 12px; font-weight: 700; }
+  #stage { position: relative; width: min(960px, 100%); flex: 1; min-height: 300px; }
+  canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    border-radius: 20px; border: 3px solid rgba(35,64,77,.15);
+    box-shadow: 0 14px 34px rgba(35,64,77,.18); background: #bfe9ff; touch-action: none; cursor: pointer;
+  }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
+    align-items: center; justify-content: center; text-align: center; padding: 20px;
+    background: rgba(255,255,255,.45); border-radius: 20px; backdrop-filter: blur(2px);
+  }
+  #overlay.hidden { display: none; }
+  #overlay .big { font-size: clamp(24px, 5vw, 40px); font-weight: 900; }
+  #overlay .sub { font-size: 15px; line-height: 1.6; max-width: 520px; }
+  button {
+    font: inherit; font-weight: 800; border: 0; border-radius: 999px; cursor: pointer;
+    padding: 12px 26px; background: #ff8a3d; color: #fff; font-size: 17px;
+    box-shadow: 0 6px 0 #d96a22, 0 10px 18px rgba(0,0,0,.18); transition: transform .06s;
+  }
+  button:active { transform: translateY(4px); box-shadow: 0 2px 0 #d96a22; }
+  #controls { display: flex; gap: 12px; width: min(960px, 100%); }
+  #controls button { flex: 1; padding: 14px; }
+  #btnDuck { background: #2ea8a0; box-shadow: 0 6px 0 #1f7a73, 0 10px 18px rgba(0,0,0,.18); }
+  #btnDuck:active { box-shadow: 0 2px 0 #1f7a73; }
+  .hint { font-size: 13px; opacity: .75; text-align: center; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1><span class="bike">🚲</span> 醍醐骑自行车</h1>
+  <div id="hud">
+    <span class="pill">🏁 距离 <span id="dist">0</span> m</span>
+    <span class="pill">🥛 醍醐瓶 <span id="milk">0</span></span>
+    <span class="pill">⭐ 分数 <span id="score">0</span></span>
+    <span class="pill">🏆 最高 <span id="best">0</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big" id="ovTitle">醍醐出发啦！</div>
+      <div class="sub" id="ovText">跳过石头和路锥，低头躲开小鸟，收集路上的醍醐瓶。<br>骑得越远，速度越快哦。</div>
+      <button id="btnStart">开始骑行</button>
+    </div>
+  </div>
+  <div id="controls">
+    <button id="btnJump">⬆️ 跳（可二段跳）</button>
+    <button id="btnDuck">⬇️ 低头</button>
+  </div>
+  <div class="hint">键盘：空格 / ↑ 跳跃 · ↓ 低头 · P 暂停　|　手机：点画面跳跃，按住「低头」躲小鸟</div>
+</div>
+
+<script>
+"use strict";
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+const overlay = $("overlay");
+
+let W = 960, H = 480, groundY = 400;
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(320, r.width); H = Math.max(280, r.height);
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  groundY = H - Math.max(56, H * 0.16);
+}
+window.addEventListener("resize", resize);
+
+// ---------- state ----------
+const S = {
+  mode: "ready",           // ready | playing | paused | over
+  t: 0, dist: 0, milk: 0, score: 0,
+  best: +(localStorage.getItem("tihu-bike-best") || 0),
+  speed: 5.2, shake: 0, flash: 0,
+};
+$("best").textContent = S.best;
+
+const rider = { x: 120, y: 0, vy: 0, jumps: 0, duck: false, wheel: 0, pedal: 0 };
+let obstacles = [], bottles = [], clouds = [], trees = [], particles = [];
+let spawnIn = 70, bottleIn = 160;
+
+for (let i = 0; i < 7; i++) clouds.push({ x: Math.random() * 1200, y: 24 + Math.random() * 110, s: .6 + Math.random() * .9 });
+for (let i = 0; i < 9; i++) trees.push({ x: i * 150 + Math.random() * 70, s: .8 + Math.random() * .7 });
+
+function reset() {
+  S.t = 0; S.dist = 0; S.milk = 0; S.score = 0; S.speed = 5.2; S.shake = 0; S.flash = 0;
+  rider.y = groundY; rider.vy = 0; rider.jumps = 0; rider.duck = false;
+  obstacles = []; bottles = []; particles = []; spawnIn = 80; bottleIn = 150;
+  updateHud();
+}
+function updateHud() {
+  $("dist").textContent = Math.floor(S.dist);
+  $("milk").textContent = S.milk;
+  $("score").textContent = S.score;
+  $("best").textContent = S.best;
+}
+
+// ---------- sound (tiny beeps, no assets) ----------
+let audio = null;
+function beep(freq, dur, type, vol) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || .06, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur);
+  } catch (e) { /* sound is optional */ }
+}
+
+// ---------- actions ----------
+function start() {
+  reset(); S.mode = "playing"; overlay.classList.add("hidden"); beep(660, .12, "triangle");
+}
+function jump() {
+  if (S.mode === "ready" || S.mode === "over") { start(); return; }
+  if (S.mode !== "playing") return;
+  if (rider.jumps < 2) {
+    rider.vy = rider.jumps === 0 ? -13.2 : -10.5;
+    rider.jumps++; rider.duck = false;
+    beep(rider.jumps === 1 ? 520 : 760, .1, "triangle");
+    burst(rider.x, rider.y, 6, "#ffffff");
+  }
+}
+function setDuck(on) { if (S.mode === "playing" && rider.y >= groundY - 1) rider.duck = on; }
+function gameOver(why) {
+  S.mode = "over"; S.shake = 14; beep(160, .35, "sawtooth", .05);
+  burst(rider.x + 20, rider.y - 40, 26, "#ff8a3d");
+  if (S.score > S.best) { S.best = S.score; localStorage.setItem("tihu-bike-best", S.best); }
+  updateHud();
+  $("ovTitle").textContent = why;
+  $("ovText").innerHTML = "醍醐骑了 <b>" + Math.floor(S.dist) + " 米</b>，收集了 <b>" + S.milk +
+    " 瓶醍醐</b>，得分 <b>" + S.score + "</b>。" + (S.score >= S.best && S.score > 0 ? "<br>🎉 新纪录！" : "");
+  $("btnStart").textContent = "再来一局";
+  setTimeout(() => overlay.classList.remove("hidden"), 450);
+}
+function burst(x, y, n, color) {
+  for (let i = 0; i < n; i++) particles.push({
+    x, y, vx: (Math.random() - .5) * 5, vy: -Math.random() * 4, life: 1, color, r: 2 + Math.random() * 3
+  });
+}
+
+// ---------- spawning ----------
+function spawnObstacle() {
+  const roll = Math.random();
+  if (roll < .34) obstacles.push({ kind: "rock", x: W + 60, w: 44, h: 34 });
+  else if (roll < .62) obstacles.push({ kind: "cone", x: W + 60, w: 36, h: 48 });
+  else if (roll < .82) obstacles.push({ kind: "bird", x: W + 60, w: 46, h: 30, phase: Math.random() * 6.28 });
+  else obstacles.push({ kind: "double", x: W + 60, w: 84, h: 36 });
+}
+function spawnBottles() {
+  const n = 3 + Math.floor(Math.random() * 3), baseY = groundY - 70 - Math.random() * 90;
+  for (let i = 0; i < n; i++)
+    bottles.push({ x: W + 60 + i * 46, y: baseY - Math.sin(i / (n - 1) * Math.PI) * 36, got: false, phase: i * .6 });
+}
+
+// ---------- update ----------
+function update() {
+  S.t++;
+  // scenery always drifts a little, even on the start screen
+  const drift = S.mode === "playing" ? S.speed : 1.2;
+  for (const c of clouds) { c.x -= drift * .18 * c.s; if (c.x < -140) { c.x = W + 60; c.y = 24 + Math.random() * 110; } }
+  for (const tr of trees) { tr.x -= drift * .55; if (tr.x < -80) tr.x = W + Math.random() * 120; }
+  rider.wheel += drift * .055; rider.pedal += drift * .09;
+  particles = particles.filter(p => (p.life -= .03) > 0);
+  for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += .18; }
+  if (S.shake > 0) S.shake *= .88;
+  if (S.flash > 0) S.flash -= .04;
+  if (S.mode !== "playing") { rider.y = groundY; return; }
+
+  S.speed = Math.min(11.5, 5.2 + S.dist / 420);
+  S.dist += S.speed * .055;
+  S.score = Math.floor(S.dist) + S.milk * 25;
+  if (S.t % 6 === 0) updateHud();
+
+  // rider physics
+  rider.vy += .68; rider.y += rider.vy;
+  if (rider.y >= groundY) {
+    if (rider.vy > 6) burst(rider.x, groundY, 8, "#d9c9a8");
+    rider.y = groundY; rider.vy = 0; rider.jumps = 0;
+  }
+
+  if (--spawnIn <= 0) { spawnObstacle(); spawnIn = 62 + Math.random() * 55 - Math.min(22, S.speed * 1.6); }
+  if (--bottleIn <= 0) { spawnBottles(); bottleIn = 190 + Math.random() * 160; }
+
+  const box = riderBox();
+  for (const o of obstacles) {
+    o.x -= S.speed + (o.kind === "bird" ? 1.6 : 0);
+    const ob = obstacleBox(o);
+    if (overlap(box, ob)) { gameOver(o.kind === "bird" ? "哎呀，撞到小鸟啦！🐦" : "哎呀，撞上啦！💥"); return; }
+    if (!o.passed && o.x + o.w < rider.x) { o.passed = true; S.score += 5; }
+  }
+  obstacles = obstacles.filter(o => o.x > -120);
+
+  for (const b of bottles) {
+    b.x -= S.speed;
+    if (!b.got && Math.abs(b.x - (rider.x + 6)) < 46 && Math.abs(b.y - (rider.y - 58)) < 58) {
+      b.got = true; S.milk++; S.flash = 1; beep(980, .12, "sine", .07);
+      burst(b.x, b.y, 12, "#ffd34d"); updateHud();
+    }
+  }
+  bottles = bottles.filter(b => !b.got && b.x > -60);
+}
+function riderBox() {
+  // forgiving hitbox around bike + body; ducking lowers the top
+  const top = rider.duck ? rider.y - 62 : rider.y - 96;
+  return { x: rider.x - 34, y: top, w: 76, h: rider.y - top - 4 };
+}
+function obstacleBox(o) {
+  if (o.kind === "bird") return { x: o.x + 6, y: groundY - 104 + Math.sin(S.t * .18 + o.phase) * 7, w: o.w - 12, h: 24 };
+  return { x: o.x + 7, y: groundY - o.h + 6, w: o.w - 14, h: o.h - 6 };
+}
+function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+
+// ---------- drawing ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function draw() {
+  ctx.save();
+  if (S.shake > .4) ctx.translate((Math.random() - .5) * S.shake, (Math.random() - .5) * S.shake);
+
+  // sky + sun
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#8fd8ff"); sky.addColorStop(.65, "#dff5ff"); sky.addColorStop(1, "#fff3d6");
+  ctx.fillStyle = sky; ctx.fillRect(-20, -20, W + 40, H + 40);
+  ctx.fillStyle = "#ffd34d"; ctx.beginPath(); ctx.arc(W - 86, 72, 34, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,211,77,.35)"; ctx.beginPath(); ctx.arc(W - 86, 72, 50, 0, 7); ctx.fill();
+
+  // clouds
+  ctx.fillStyle = "rgba(255,255,255,.92)";
+  for (const c of clouds) {
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 42 * c.s, 17 * c.s, 0, 0, 7);
+    ctx.ellipse(c.x - 28 * c.s, c.y + 6 * c.s, 28 * c.s, 13 * c.s, 0, 0, 7);
+    ctx.ellipse(c.x + 30 * c.s, c.y + 6 * c.s, 30 * c.s, 14 * c.s, 0, 0, 7);
+    ctx.fill();
+  }
+  // hills
+  ctx.fillStyle = "#a8ddb0";
+  ctx.beginPath(); ctx.moveTo(0, groundY);
+  for (let x = 0; x <= W; x += 20) ctx.lineTo(x, groundY - 46 - Math.sin((x + S.t * (S.mode === "playing" ? S.speed : 1.2) * .3) * .008) * 30);
+  ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+  // trees
+  for (const tr of trees) {
+    ctx.fillStyle = "#8a5a3b"; ctx.fillRect(tr.x - 4 * tr.s, groundY - 34 * tr.s, 8 * tr.s, 34 * tr.s);
+    ctx.fillStyle = "#3f9e57";
+    ctx.beginPath(); ctx.arc(tr.x, groundY - 52 * tr.s, 24 * tr.s, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(tr.x - 17 * tr.s, groundY - 38 * tr.s, 16 * tr.s, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(tr.x + 17 * tr.s, groundY - 38 * tr.s, 16 * tr.s, 0, 7); ctx.fill();
+  }
+  // road
+  ctx.fillStyle = "#7d8a94"; ctx.fillRect(-20, groundY, W + 40, H - groundY + 20);
+  ctx.fillStyle = "#69b96f"; ctx.fillRect(-20, groundY, W + 40, 9);
+  ctx.fillStyle = "#ffe9a8";
+  const dashOff = (S.t * (S.mode === "playing" ? S.speed : 1.2)) % 72;
+  for (let x = -dashOff; x < W; x += 72) { rr(x, groundY + 30, 40, 7, 4); ctx.fill(); }
+
+  for (const b of bottles) drawBottle(b);
+  for (const o of obstacles) drawObstacle(o);
+  drawRider();
+
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (S.flash > 0) { ctx.fillStyle = "rgba(255,211,77," + (S.flash * .16) + ")"; ctx.fillRect(0, 0, W, H); }
+  if (S.mode === "paused") {
+    ctx.fillStyle = "rgba(35,64,77,.45)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.font = "900 34px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("⏸ 已暂停（按 P 继续）", W / 2, H / 2);
+  }
+  ctx.restore();
+}
+
+function drawBottle(b) {
+  const y = b.y + Math.sin(S.t * .1 + b.phase) * 4;
+  ctx.save(); ctx.translate(b.x, y);
+  ctx.fillStyle = "rgba(255,211,77,.35)"; ctx.beginPath(); ctx.arc(0, 0, 24, 0, 7); ctx.fill();
+  ctx.fillStyle = "#fffdf4"; rr(-10, -14, 20, 32, 6); ctx.fill();
+  ctx.strokeStyle = "#d8c9a0"; ctx.lineWidth = 2; rr(-10, -14, 20, 32, 6); ctx.stroke();
+  ctx.fillStyle = "#ff8a3d"; rr(-6, -22, 12, 9, 3); ctx.fill();
+  ctx.fillStyle = "#23404d"; ctx.font = "900 13px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("醍", 0, 7);
+  ctx.restore();
+}
+
+function drawObstacle(o) {
+  ctx.save();
+  if (o.kind === "bird") {
+    const y = groundY - 92 + Math.sin(S.t * .18 + o.phase) * 7, flap = Math.sin(S.t * .45 + o.phase) * 12;
+    ctx.translate(o.x + 23, y);
+    ctx.fillStyle = "#4a7fb5";
+    ctx.beginPath(); ctx.ellipse(0, 0, 22, 13, 0, 0, 7); ctx.fill();                 // body
+    ctx.beginPath(); ctx.arc(-19, -7, 10, 0, 7); ctx.fill();                          // head
+    ctx.fillStyle = "#ffb03d";
+    ctx.beginPath(); ctx.moveTo(-28, -7); ctx.lineTo(-40, -3); ctx.lineTo(-28, 1); ctx.closePath(); ctx.fill(); // beak
+    ctx.fillStyle = "#35618f";                                                       // wing
+    ctx.beginPath(); ctx.ellipse(3, -6 - flap * .4, 17, 7, -.5 - flap * .02, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(-22, -9, 3.4, 0, 7); ctx.fill();
+    ctx.fillStyle = "#23404d"; ctx.beginPath(); ctx.arc(-23, -9, 1.8, 0, 7); ctx.fill();
+  } else if (o.kind === "cone") {
+    ctx.translate(o.x + o.w / 2, groundY);
+    ctx.fillStyle = "#ff7a2f";
+    ctx.beginPath(); ctx.moveTo(-15, 0); ctx.lineTo(0, -48); ctx.lineTo(15, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillRect(-9, -28, 18, 9);
+    ctx.fillStyle = "#e05f16"; rr(-20, -6, 40, 7, 3); ctx.fill();
+  } else { // rock / double rock
+    const rocks = o.kind === "double" ? [[0, 30], [40, 38]] : [[0, 40]];
+    for (const [dx, s] of rocks) {
+      ctx.fillStyle = "#8d99a6";
+      ctx.beginPath();
+      ctx.moveTo(o.x + dx, groundY); ctx.lineTo(o.x + dx + 6, groundY - s * .75);
+      ctx.lineTo(o.x + dx + s * .55, groundY - s); ctx.lineTo(o.x + dx + s, groundY - s * .5);
+      ctx.lineTo(o.x + dx + s + 4, groundY); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,.35)";
+      ctx.beginPath(); ctx.ellipse(o.x + dx + s * .38, groundY - s * .68, s * .2, s * .12, -.5, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawWheel(x, y, r) {
+  ctx.strokeStyle = "#2b3a42"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+  ctx.strokeStyle = "#b9c6ce"; ctx.lineWidth = 2.5;
+  for (let i = 0; i < 6; i++) {
+    const a = rider.wheel + i * Math.PI / 3;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); ctx.stroke();
+  }
+  ctx.fillStyle = "#2b3a42"; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fill();
+}
+
+function drawRider() {
+  const x = rider.x, y = rider.y;                 // y = wheel contact line
+  const air = y < groundY - 2;
+  const lean = air ? Math.max(-.14, Math.min(.2, rider.vy * .012)) : Math.sin(S.t * .25) * .015;
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,.18)";
+  ctx.beginPath(); ctx.ellipse(x + 4, groundY + 8, 52 * (1 - (groundY - y) / 420), 8, 0, 0, 7); ctx.fill();
+
+  ctx.save(); ctx.translate(x, y); ctx.rotate(lean);
+  const wr = 21, rear = { x: -34, y: -wr }, front = { x: 38, y: -wr }, crank = { x: 2, y: -wr - 4 };
+  drawWheel(rear.x, rear.y, wr); drawWheel(front.x, front.y, wr);
+  // frame
+  ctx.strokeStyle = "#e64545"; ctx.lineWidth = 5.5; ctx.lineCap = "round";
+  const seat = { x: -14, y: -58 }, head = { x: 30, y: -60 };
+  ctx.beginPath();
+  ctx.moveTo(rear.x, rear.y); ctx.lineTo(seat.x, seat.y); ctx.lineTo(head.x, head.y);
+  ctx.lineTo(crank.x, crank.y); ctx.lineTo(rear.x, rear.y);
+  ctx.moveTo(crank.x, crank.y); ctx.lineTo(seat.x, seat.y);
+  ctx.moveTo(head.x, head.y); ctx.lineTo(front.x, front.y);
+  ctx.stroke();
+  ctx.strokeStyle = "#2b3a42"; ctx.lineWidth = 5;                       // handlebar + seat
+  ctx.beginPath(); ctx.moveTo(head.x, head.y); ctx.lineTo(head.x + 4, head.y - 12); ctx.lineTo(head.x - 7, head.y - 14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(seat.x - 10, seat.y - 4); ctx.lineTo(seat.x + 9, seat.y - 4); ctx.stroke();
+  // pedals
+  const p1 = { x: crank.x + Math.cos(rider.pedal) * 13, y: crank.y + Math.sin(rider.pedal) * 13 };
+  const p2 = { x: crank.x - Math.cos(rider.pedal) * 13, y: crank.y - Math.sin(rider.pedal) * 13 };
+  ctx.strokeStyle = "#2b3a42"; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+
+  // ---- 醍醐: a round cream character with sunglasses ----
+  const duck = rider.duck && !air;
+  const hip = { x: seat.x + 2, y: seat.y - 10 };
+  const shoulder = duck ? { x: 12, y: -78 } : { x: 2, y: -92 };
+  const headC = duck ? { x: 30, y: -76 } : { x: 8, y: -112 };
+  // legs to pedals
+  ctx.strokeStyle = "#3b6ea5"; ctx.lineWidth = 9;
+  ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo((hip.x + p1.x) / 2 + 8, (hip.y + p1.y) / 2); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo((hip.x + p2.x) / 2 + 8, (hip.y + p2.y) / 2); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  ctx.fillStyle = "#ff8a3d";                                            // shoes
+  ctx.beginPath(); ctx.ellipse(p1.x + 4, p1.y, 8, 4.5, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(p2.x + 4, p2.y, 8, 4.5, 0, 0, 7); ctx.fill();
+  // body (fluffy cream)
+  ctx.fillStyle = "#fff3da";
+  ctx.beginPath(); ctx.ellipse((hip.x + shoulder.x) / 2, (hip.y + shoulder.y) / 2, 21, 24, duck ? .7 : .25, 0, 7); ctx.fill();
+  ctx.fillStyle = "#2ea8a0";                                            // vest
+  ctx.beginPath(); ctx.ellipse((hip.x + shoulder.x) / 2 + 2, (hip.y + shoulder.y) / 2 + 3, 17, 19, duck ? .7 : .25, 0, 7); ctx.fill();
+  // arm to handlebar
+  ctx.strokeStyle = "#fff3da"; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.moveTo(shoulder.x, shoulder.y);
+  ctx.quadraticCurveTo(24, -72, head.x - 2, head.y - 13); ctx.stroke();
+  // scarf fluttering behind
+  ctx.strokeStyle = "#e64545"; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(headC.x - 12, headC.y + 12);
+  const fl = Math.sin(S.t * .35) * 6;
+  ctx.quadraticCurveTo(headC.x - 34, headC.y + 8 + fl, headC.x - 48, headC.y + 18 - fl); ctx.stroke();
+  // head
+  ctx.fillStyle = "#fff8ea";
+  ctx.beginPath(); ctx.arc(headC.x, headC.y, 21, 0, 7); ctx.fill();
+  ctx.fillStyle = "#ffd9c2";                                            // ears
+  ctx.beginPath(); ctx.arc(headC.x - 14, headC.y - 16, 7, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(headC.x + 13, headC.y - 17, 7, 0, 7); ctx.fill();
+  ctx.fillStyle = "#ffb6c1";                                            // blush
+  ctx.beginPath(); ctx.ellipse(headC.x + 13, headC.y + 7, 6, 4, 0, 0, 7); ctx.fill();
+  // sunglasses 😎
+  ctx.fillStyle = "#1d262c";
+  rr(headC.x - 17, headC.y - 9, 16, 12, 5); ctx.fill();
+  rr(headC.x + 3, headC.y - 9, 16, 12, 5); ctx.fill();
+  ctx.fillRect(headC.x - 2, headC.y - 6, 6, 3.5);
+  ctx.fillStyle = "rgba(255,255,255,.55)";
+  ctx.beginPath(); ctx.ellipse(headC.x - 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(headC.x + 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
+  // smile
+  ctx.strokeStyle = "#8a5a3b"; ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.arc(headC.x + 5, headC.y + 6, 7, .15 * Math.PI, .75 * Math.PI); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- loop & input ----------
+function frame() { update(); draw(); requestAnimationFrame(frame); }
+resize(); reset(); frame();
+
+$("btnStart").addEventListener("click", start);
+$("btnJump").addEventListener("pointerdown", e => { e.preventDefault(); jump(); });
+const duckBtn = $("btnDuck");
+duckBtn.addEventListener("pointerdown", e => { e.preventDefault(); setDuck(true); });
+["pointerup", "pointerleave", "pointercancel"].forEach(ev => duckBtn.addEventListener(ev, () => setDuck(false)));
+canvas.addEventListener("pointerdown", e => { e.preventDefault(); jump(); });
+window.addEventListener("keydown", e => {
+  if (e.repeat) return;
+  if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") { e.preventDefault(); jump(); }
+  else if (e.code === "ArrowDown" || e.code === "KeyS") { e.preventDefault(); setDuck(true); }
+  else if (e.code === "KeyP" && (S.mode === "playing" || S.mode === "paused"))
+    S.mode = S.mode === "playing" ? "paused" : "playing";
+  else if (e.code === "Enter" && S.mode !== "playing") start();
+});
+window.addEventListener("keyup", e => {
+  if (e.code === "ArrowDown" || e.code === "KeyS") setDuck(false);
+});
+</script>
+</body>
+</html>

@@ -49,6 +49,15 @@
   #diffRow button.sel { background: #2ea8a0; color: #fff; border-color: #2ea8a0; box-shadow: 0 4px 0 #1f7a73; }
   .iconBtn { padding: 4px 12px; font-size: 14px; background: rgba(255,255,255,.82); color: #23404d;
     box-shadow: none; border: 2px solid rgba(35,64,77,.12); }
+  #charRow { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #charRow button { padding: 8px 12px; font-size: 14px; line-height: 1.35; background: #fff; color: #23404d;
+    box-shadow: 0 4px 0 rgba(35,64,77,.25); border: 2px solid rgba(35,64,77,.18); border-radius: 16px; }
+  #charRow button small { display: block; font-weight: 600; opacity: .75; font-size: 12px; }
+  #charRow button.sel { background: #fff3da; border-color: #ff8a3d; box-shadow: 0 4px 0 #d96a22; }
+  #btnSkill { background: #8b5cf6; box-shadow: 0 6px 0 #6d3fd4, 0 10px 18px rgba(0,0,0,.18); }
+  #btnSkill:active { box-shadow: 0 2px 0 #6d3fd4; }
+  #btnSkill.cd { background: #b9c6ce; box-shadow: 0 6px 0 #8d99a6; }
+  #overlay { overflow-y: auto; }
 </style>
 </head>
 <body>
@@ -60,6 +69,7 @@
     <span class="pill">⭐ 分数 <span id="score">0</span></span>
     <span class="pill">🏆 最高 <span id="best">0</span></span>
     <span class="pill">🚴 速度 <span id="gear">悠闲</span></span>
+    <span class="pill">⚡ <span id="skillState">技能就绪</span></span>
     <button class="iconBtn" id="btnPause" title="暂停/继续">⏸</button>
     <button class="iconBtn" id="btnMute" title="声音开关">🔊</button>
   </div>
@@ -68,6 +78,11 @@
     <div id="overlay">
       <div class="big" id="ovTitle">醍醐出发啦！</div>
       <div class="sub" id="ovText">跳过石头和路锥，低头躲开小鸟，收集路上的醍醐瓶。<br>先慢慢骑，适应了再加速。</div>
+      <div id="charRow">
+        <button data-char="tihu" class="sel">😎 醍醐<small>🛡️ 无敌护盾 · 撞碎障碍</small></button>
+        <button data-char="qingning">🧢 青柠<small>👻 隐身穿行 · 跳得更高</small></button>
+        <button data-char="huohuo">🔥 火火<small>💨 火焰冲刺 · 撞碎障碍</small></button>
+      </div>
       <div id="diffRow">
         <button data-diff="easy" class="sel">🐢 悠闲</button>
         <button data-diff="normal">🚲 正常</button>
@@ -78,9 +93,10 @@
   </div>
   <div id="controls">
     <button id="btnJump">⬆️ 跳（可二段跳）</button>
+    <button id="btnSkill">🛡️ 无敌</button>
     <button id="btnDuck">⬇️ 低头</button>
   </div>
-  <div class="hint">键盘：空格 / ↑ 跳跃 · ↓ 低头 · P 暂停　|　手机：点画面跳跃，按住「低头」躲小鸟</div>
+  <div class="hint">键盘：空格 / ↑ 跳跃 · ↓ 低头 · E 释放技能 · P 暂停　|　手机：点画面跳跃，按住「低头」躲小鸟</div>
 </div>
 
 <script>
@@ -105,6 +121,7 @@ window.addEventListener("resize", resize);
 const S = {
   mode: "ready",           // ready | countdown | playing | paused | over
   diff: "easy", muted: false, countdown: 0,
+  char: "tihu", skillCd: 0, skillActive: 0, eff: 3.4,
   t: 0, dist: 0, milk: 0, score: 0,
   best: +(localStorage.getItem("tihu-bike-best") || 0),
   speed: 3.4, shake: 0, flash: 0,
@@ -114,6 +131,14 @@ $("best").textContent = S.best;
 const rider = { x: 120, y: 0, vy: 0, jumps: 0, duck: false, wheel: 0, pedal: 0 };
 let obstacles = [], bottles = [], clouds = [], trees = [], particles = [], floaters = [];
 let spawnIn = 170, bottleIn = 90;
+const CHAR = {
+  tihu:     { name: "醍醐", skill: "无敌", icon: "🛡️", dur: 300, cd: 720, jumpMul: 1,    speedAdd: 0,
+              body: "#fff3da", face: "#fff8ea", vest: "#2ea8a0", scarf: "#e64545", bike: "#e64545", acc: "sunglasses" },
+  qingning: { name: "青柠", skill: "隐身", icon: "👻", dur: 260, cd: 660, jumpMul: 1.12, speedAdd: 0,
+              body: "#e9ffd9", face: "#f6fff0", vest: "#57b84a", scarf: "#ffd34d", bike: "#2ea86b", acc: "cap" },
+  huohuo:   { name: "火火", skill: "冲刺", icon: "💨", dur: 170, cd: 600, jumpMul: .96,  speedAdd: .35,
+              body: "#ffe3c2", face: "#fff3e0", vest: "#ff7a2f", scarf: "#8b5cf6", bike: "#ff8a3d", acc: "goggles" },
+};
 const DIFF = {
   easy:   { label: "悠闲", start: 3.4, max: 7.0,  ramp: 1100 },
   normal: { label: "正常", start: 4.4, max: 9.0,  ramp: 800 },
@@ -124,7 +149,8 @@ for (let i = 0; i < 7; i++) clouds.push({ x: Math.random() * 1200, y: 24 + Math.
 for (let i = 0; i < 9; i++) trees.push({ x: i * 150 + Math.random() * 70, s: .8 + Math.random() * .7 });
 
 function reset() {
-  S.t = 0; S.dist = 0; S.milk = 0; S.score = 0; S.speed = DIFF[S.diff].start; S.shake = 0; S.flash = 0;
+  S.t = 0; S.dist = 0; S.milk = 0; S.score = 0; S.speed = DIFF[S.diff].start; S.eff = S.speed;
+  S.shake = 0; S.flash = 0; S.skillCd = 0; S.skillActive = 0;
   rider.y = groundY; rider.vy = 0; rider.jumps = 0; rider.duck = false;
   obstacles = []; bottles = []; particles = []; floaters = []; spawnIn = 200; bottleIn = 100;
   updateHud();
@@ -135,6 +161,13 @@ function updateHud() {
   $("score").textContent = S.score;
   $("best").textContent = S.best;
   $("gear").textContent = DIFF[S.diff].label;
+  const c = CHAR[S.char], btn = $("btnSkill");
+  btn.textContent = S.skillActive > 0 ? c.icon + " " + c.skill + "中！"
+    : S.skillCd > 0 ? "⏳ " + Math.ceil(S.skillCd / 60) + "s"
+    : c.icon + " " + c.skill;
+  btn.classList.toggle("cd", S.skillCd > 0 && S.skillActive <= 0);
+  $("skillState").textContent = S.skillActive > 0 ? c.skill + "中！"
+    : S.skillCd > 0 ? "冷却 " + Math.ceil(S.skillCd / 60) + "s" : "技能就绪（E）";
 }
 
 // ---------- sound (tiny beeps, no assets) ----------
@@ -161,11 +194,21 @@ function jump() {
   if (S.mode === "ready" || S.mode === "over") { start(); return; }
   if (S.mode !== "playing") return;
   if (rider.jumps < 2) {
-    rider.vy = rider.jumps === 0 ? -12.2 : -9.6;
+    rider.vy = (rider.jumps === 0 ? -12.2 : -9.6) * CHAR[S.char].jumpMul;
     rider.jumps++; rider.duck = false;
     beep(rider.jumps === 1 ? 520 : 760, .1, "triangle");
     burst(rider.x, rider.y, 6, "#ffffff");
   }
+}
+function useSkill() {
+  if (S.mode !== "playing" || S.skillCd > 0 || S.skillActive > 0) return;
+  const c = CHAR[S.char];
+  S.skillActive = c.dur; S.skillCd = c.cd + c.dur;
+  floater(rider.x + 20, rider.y - 150, c.icon + " " + c.skill + "！", "#8b5cf6");
+  burst(rider.x + 10, rider.y - 60, 22, S.char === "huohuo" ? "#ff8a3d" : S.char === "qingning" ? "#a8ddb0" : "#ffd34d");
+  beep(S.char === "huohuo" ? 300 : 880, .22, "triangle", .08);
+  if (S.char === "huohuo") beep(150, .3, "sawtooth", .04);
+  updateHud();
 }
 function setDuck(on) { if (S.mode === "playing" && rider.y >= groundY - 1) rider.duck = on; }
 function gameOver(why) {
@@ -174,7 +217,7 @@ function gameOver(why) {
   if (S.score > S.best) { S.best = S.score; localStorage.setItem("tihu-bike-best", S.best); }
   updateHud();
   $("ovTitle").textContent = why;
-  $("ovText").innerHTML = "醍醐骑了 <b>" + Math.floor(S.dist) + " 米</b>，收集了 <b>" + S.milk +
+  $("ovText").innerHTML = CHAR[S.char].name + "骑了 <b>" + Math.floor(S.dist) + " 米</b>，收集了 <b>" + S.milk +
     " 瓶醍醐</b>，得分 <b>" + S.score + "</b>。" + (S.score >= S.best && S.score > 0 ? "<br>🎉 新纪录！" : "");
   $("btnStart").textContent = "再来一局";
   setTimeout(() => overlay.classList.remove("hidden"), 450);
@@ -203,7 +246,7 @@ function spawnBottles() {
 function update() {
   S.t++;
   // scenery always drifts a little, even on the start screen
-  const drift = S.mode === "playing" ? S.speed : 1.2;
+  const drift = S.mode === "playing" ? S.eff : 1.2;
   for (const c of clouds) { c.x -= drift * .18 * c.s; if (c.x < -140) { c.x = W + 60; c.y = 24 + Math.random() * 110; } }
   for (const tr of trees) { tr.x -= drift * .55; if (tr.x < -80) tr.x = W + Math.random() * 120; }
   rider.wheel += drift * .055; rider.pedal += drift * .09;
@@ -221,9 +264,18 @@ function update() {
   }
   if (S.mode !== "playing") { rider.y = groundY; return; }
 
-  const d = DIFF[S.diff];
-  S.speed = Math.min(d.max, d.start + S.dist / d.ramp);
-  S.dist += S.speed * .045;
+  const d = DIFF[S.diff], ch = CHAR[S.char];
+  S.speed = Math.min(d.max, d.start + ch.speedAdd + S.dist / d.ramp);
+  if (S.skillActive > 0) S.skillActive--;
+  if (S.skillCd > 0) S.skillCd--;
+  if (S.t % 10 === 0) updateHud();
+  const dashing = S.char === "huohuo" && S.skillActive > 0;
+  S.eff = dashing ? S.speed * 2.1 : S.speed;
+  if (dashing && S.t % 2 === 0) particles.push({ x: rider.x - 40, y: rider.y - 30 - Math.random() * 50,
+    vx: -4 - Math.random() * 3, vy: 0, life: .8, color: Math.random() < .5 ? "#ff8a3d" : "#ffd34d", r: 4 + Math.random() * 5 });
+  if (S.char === "qingning" && S.skillActive > 0 && S.t % 4 === 0)
+    particles.push({ x: rider.x - 20, y: rider.y - 60, vx: -1.5, vy: -.5, life: .7, color: "#c9f2c0", r: 6 });
+  S.dist += S.eff * .045;
   S.score = Math.floor(S.dist) + S.milk * 25;
   if (S.t % 6 === 0) updateHud();
 
@@ -235,21 +287,32 @@ function update() {
   }
 
   if (--spawnIn <= 0) { spawnObstacle(); spawnIn = 105 + Math.random() * 70 - Math.min(26, S.speed * 2); }
+  // (spawn spacing uses base speed, so dashing doesn't flood the road)
   if (--bottleIn <= 0) { spawnBottles(); bottleIn = 220 + Math.random() * 170; }
 
   const box = riderBox();
   for (const o of obstacles) {
-    o.x -= S.speed + (o.kind === "bird" ? .9 : 0);
+    o.x -= S.eff + (o.kind === "bird" ? .9 : 0);
     const ob = obstacleBox(o);
-    if (overlap(box, ob)) { gameOver(o.kind === "bird" ? "哎呀，撞到小鸟啦！🐦" : "哎呀，撞上啦！💥"); return; }
+    if (overlap(box, ob)) {
+      if (S.skillActive > 0 && S.char === "qingning") {
+        if (!o.ghosted) { o.ghosted = true; floater(rider.x + 30, rider.y - 130, "👻 穿过去啦", "#57b84a"); }
+      } else if (S.skillActive > 0) {           // invincible / dashing: smash through
+        o.smashed = true; S.score += 20; S.shake = Math.max(S.shake, 6);
+        burst(o.x + o.w / 2, groundY - 30, 24, "#ffb03d");
+        floater(o.x, groundY - 90, "💥 +20"); beep(220, .15, "square", .05); updateHud();
+      } else { gameOver(o.kind === "bird" ? "哎呀，撞到小鸟啦！🐦" : "哎呀，撞上啦！💥"); return; }
+    }
     if (!o.passed && o.x + o.w < rider.x) { o.passed = true; S.score += 10; floater(rider.x + 26, rider.y - 128, "+10"); }
   }
-  obstacles = obstacles.filter(o => o.x > -120);
+  obstacles = obstacles.filter(o => !o.smashed && o.x > -120);
 
+  const magnet = S.char === "qingning" && S.skillActive > 0 ? 86 : 46;
   for (const b of bottles) {
-    b.x -= S.speed;
-    if (!b.got && Math.abs(b.x - (rider.x + 6)) < 46 && Math.abs(b.y - (rider.y - 58)) < 58) {
+    b.x -= S.eff;
+    if (!b.got && Math.abs(b.x - (rider.x + 6)) < magnet && Math.abs(b.y - (rider.y - 58)) < magnet + 12) {
       b.got = true; S.milk++; S.flash = 1; beep(980, .12, "sine", .07);
+      if (S.skillCd > 60) S.skillCd -= 60;      // each bottle shaves 1s off cooldown
       burst(b.x, b.y, 12, "#ffd34d"); floater(b.x, b.y - 30, "+25 🥛", "#e0a100"); updateHud();
     }
   }
@@ -291,7 +354,7 @@ function draw() {
   // hills
   ctx.fillStyle = "#a8ddb0";
   ctx.beginPath(); ctx.moveTo(0, groundY);
-  for (let x = 0; x <= W; x += 20) ctx.lineTo(x, groundY - 46 - Math.sin((x + S.t * (S.mode === "playing" ? S.speed : 1.2) * .3) * .008) * 30);
+  for (let x = 0; x <= W; x += 20) ctx.lineTo(x, groundY - 46 - Math.sin((x + S.t * (S.mode === "playing" ? S.eff : 1.2) * .3) * .008) * 30);
   ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
   // trees
   for (const tr of trees) {
@@ -305,7 +368,7 @@ function draw() {
   ctx.fillStyle = "#7d8a94"; ctx.fillRect(-20, groundY, W + 40, H - groundY + 20);
   ctx.fillStyle = "#69b96f"; ctx.fillRect(-20, groundY, W + 40, 9);
   ctx.fillStyle = "#ffe9a8";
-  const dashOff = (S.t * (S.mode === "playing" ? S.speed : 1.2)) % 72;
+  const dashOff = (S.t * (S.mode === "playing" ? S.eff : 1.2)) % 72;
   for (let x = -dashOff; x < W; x += 72) { rr(x, groundY + 30, 40, 7, 4); ctx.fill(); }
 
   for (const b of bottles) drawBottle(b);
@@ -405,11 +468,17 @@ function drawRider() {
   ctx.fillStyle = "rgba(0,0,0,.18)";
   ctx.beginPath(); ctx.ellipse(x + 4, groundY + 8, 52 * (1 - (groundY - y) / 420), 8, 0, 0, 7); ctx.fill();
 
+  const ch = CHAR[S.char];
   ctx.save(); ctx.translate(x, y); ctx.rotate(lean);
+  if (S.char === "qingning" && S.skillActive > 0) ctx.globalAlpha = .32;   // invisible
+  if (S.char === "tihu" && S.skillActive > 0) {                            // golden shield
+    ctx.fillStyle = "rgba(255,211,77,.22)"; ctx.strokeStyle = "rgba(255,176,61,.9)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(4, -62, 76 + Math.sin(S.t * .2) * 4, 0, 7); ctx.fill(); ctx.stroke();
+  }
   const wr = 21, rear = { x: -34, y: -wr }, front = { x: 38, y: -wr }, crank = { x: 2, y: -wr - 4 };
   drawWheel(rear.x, rear.y, wr); drawWheel(front.x, front.y, wr);
   // frame
-  ctx.strokeStyle = "#e64545"; ctx.lineWidth = 5.5; ctx.lineCap = "round";
+  ctx.strokeStyle = ch.bike; ctx.lineWidth = 5.5; ctx.lineCap = "round";
   const seat = { x: -14, y: -58 }, head = { x: 30, y: -60 };
   ctx.beginPath();
   ctx.moveTo(rear.x, rear.y); ctx.lineTo(seat.x, seat.y); ctx.lineTo(head.x, head.y);
@@ -439,35 +508,56 @@ function drawRider() {
   ctx.beginPath(); ctx.ellipse(p1.x + 4, p1.y, 8, 4.5, 0, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.ellipse(p2.x + 4, p2.y, 8, 4.5, 0, 0, 7); ctx.fill();
   // body (fluffy cream)
-  ctx.fillStyle = "#fff3da";
+  ctx.fillStyle = ch.body;
   ctx.beginPath(); ctx.ellipse((hip.x + shoulder.x) / 2, (hip.y + shoulder.y) / 2, 21, 24, duck ? .7 : .25, 0, 7); ctx.fill();
-  ctx.fillStyle = "#2ea8a0";                                            // vest
+  ctx.fillStyle = ch.vest;                                              // vest
   ctx.beginPath(); ctx.ellipse((hip.x + shoulder.x) / 2 + 2, (hip.y + shoulder.y) / 2 + 3, 17, 19, duck ? .7 : .25, 0, 7); ctx.fill();
   // arm to handlebar
-  ctx.strokeStyle = "#fff3da"; ctx.lineWidth = 8;
+  ctx.strokeStyle = ch.body; ctx.lineWidth = 8;
   ctx.beginPath(); ctx.moveTo(shoulder.x, shoulder.y);
   ctx.quadraticCurveTo(24, -72, head.x - 2, head.y - 13); ctx.stroke();
   // scarf fluttering behind
-  ctx.strokeStyle = "#e64545"; ctx.lineWidth = 7;
+  ctx.strokeStyle = ch.scarf; ctx.lineWidth = 7;
   ctx.beginPath(); ctx.moveTo(headC.x - 12, headC.y + 12);
   const fl = Math.sin(S.t * .35) * 6;
   ctx.quadraticCurveTo(headC.x - 34, headC.y + 8 + fl, headC.x - 48, headC.y + 18 - fl); ctx.stroke();
   // head
-  ctx.fillStyle = "#fff8ea";
+  ctx.fillStyle = ch.face;
   ctx.beginPath(); ctx.arc(headC.x, headC.y, 21, 0, 7); ctx.fill();
   ctx.fillStyle = "#ffd9c2";                                            // ears
   ctx.beginPath(); ctx.arc(headC.x - 14, headC.y - 16, 7, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.arc(headC.x + 13, headC.y - 17, 7, 0, 7); ctx.fill();
   ctx.fillStyle = "#ffb6c1";                                            // blush
   ctx.beginPath(); ctx.ellipse(headC.x + 13, headC.y + 7, 6, 4, 0, 0, 7); ctx.fill();
-  // sunglasses 😎
-  ctx.fillStyle = "#1d262c";
-  rr(headC.x - 17, headC.y - 9, 16, 12, 5); ctx.fill();
-  rr(headC.x + 3, headC.y - 9, 16, 12, 5); ctx.fill();
-  ctx.fillRect(headC.x - 2, headC.y - 6, 6, 3.5);
-  ctx.fillStyle = "rgba(255,255,255,.55)";
-  ctx.beginPath(); ctx.ellipse(headC.x - 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(headC.x + 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
+  if (ch.acc === "sunglasses") {                                        // 醍醐 😎
+    ctx.fillStyle = "#1d262c";
+    rr(headC.x - 17, headC.y - 9, 16, 12, 5); ctx.fill();
+    rr(headC.x + 3, headC.y - 9, 16, 12, 5); ctx.fill();
+    ctx.fillRect(headC.x - 2, headC.y - 6, 6, 3.5);
+    ctx.fillStyle = "rgba(255,255,255,.55)";
+    ctx.beginPath(); ctx.ellipse(headC.x - 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(headC.x + 10, headC.y - 5, 4.5, 2.4, -.6, 0, 7); ctx.fill();
+  } else if (ch.acc === "cap") {                                        // 青柠 🧢
+    ctx.fillStyle = "#57b84a";
+    ctx.beginPath(); ctx.arc(headC.x, headC.y - 6, 21, Math.PI, 0); ctx.fill();
+    rr(headC.x + 8, headC.y - 12, 26, 7, 4); ctx.fill();
+    ctx.fillStyle = "#23404d";
+    ctx.beginPath(); ctx.arc(headC.x + 9, headC.y - 1, 3, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(headC.x - 8, headC.y - 1, 3, 0, 7); ctx.fill();
+  } else {                                                              // 火火 🔥 goggles + flame tuft
+    ctx.fillStyle = "#ff7a2f";
+    ctx.beginPath();
+    ctx.moveTo(headC.x - 10, headC.y - 16); ctx.quadraticCurveTo(headC.x - 4, headC.y - 38, headC.x + 3, headC.y - 24);
+    ctx.quadraticCurveTo(headC.x + 8, headC.y - 36, headC.x + 13, headC.y - 16); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffd34d";
+    ctx.beginPath(); ctx.arc(headC.x + 1, headC.y - 20, 6, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#8b5cf6"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(headC.x - 9, headC.y - 3, 8.5, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(headC.x + 11, headC.y - 3, 8.5, 0, 7); ctx.stroke();
+    ctx.fillStyle = "rgba(139,92,246,.35)";
+    ctx.beginPath(); ctx.arc(headC.x - 9, headC.y - 3, 8.5, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(headC.x + 11, headC.y - 3, 8.5, 0, 7); ctx.fill();
+  }
   // smile
   ctx.strokeStyle = "#8a5a3b"; ctx.lineWidth = 2.6;
   ctx.beginPath(); ctx.arc(headC.x + 5, headC.y + 6, 7, .15 * Math.PI, .75 * Math.PI); ctx.stroke();
@@ -479,6 +569,12 @@ function frame() { update(); draw(); requestAnimationFrame(frame); }
 resize(); reset(); frame();
 
 $("btnStart").addEventListener("click", start);
+document.querySelectorAll("#charRow button").forEach(b => b.addEventListener("click", () => {
+  S.char = b.dataset.char;
+  document.querySelectorAll("#charRow button").forEach(x => x.classList.toggle("sel", x === b));
+  updateHud(); beep(760, .07, "triangle");
+}));
+$("btnSkill").addEventListener("pointerdown", e => { e.preventDefault(); useSkill(); });
 document.querySelectorAll("#diffRow button").forEach(b => b.addEventListener("click", () => {
   S.diff = b.dataset.diff;
   document.querySelectorAll("#diffRow button").forEach(x => x.classList.toggle("sel", x === b));
@@ -499,6 +595,7 @@ window.addEventListener("keydown", e => {
   if (e.repeat) return;
   if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") { e.preventDefault(); jump(); }
   else if (e.code === "ArrowDown" || e.code === "KeyS") { e.preventDefault(); setDuck(true); }
+  else if (e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") useSkill();
   else if (e.code === "KeyP" && (S.mode === "playing" || S.mode === "paused"))
     S.mode = S.mode === "playing" ? "paused" : "playing";
   else if (e.code === "Enter" && S.mode !== "playing") start();

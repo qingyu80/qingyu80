@@ -1,9 +1,15 @@
 <!DOCTYPE html>
+<!--
+  醍醐骑自行车 · Tihu Bike Game
+  当前版本: v1.2.0 (2026-12-21)
+  完整更新记录见同目录 CHANGELOG.md，游戏内点「更新记录」也能看。
+  版本规则: 大玩法改动升次版本号 (v1.x.0)，小修小补升修订号 (v1.2.x)。
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>醍醐骑自行车</title>
+<title>醍醐骑自行车 v1.2.0</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; height: 100%; }
@@ -58,11 +64,18 @@
   #btnSkill:active { box-shadow: 0 2px 0 #6d3fd4; }
   #btnSkill.cd { background: #b9c6ce; box-shadow: 0 6px 0 #8d99a6; }
   #overlay { overflow-y: auto; }
+  .ver { font-size: 12px; font-weight: 800; background: #23404d; color: #fff;
+    border-radius: 999px; padding: 2px 9px; vertical-align: middle; }
+  #changelog { width: min(560px, 100%); text-align: left; font-size: 13.5px; line-height: 1.65;
+    background: rgba(255,255,255,.88); border: 2px solid rgba(35,64,77,.14); border-radius: 16px; padding: 8px 16px; }
+  #changelog summary { cursor: pointer; font-weight: 800; text-align: center; padding: 4px 0; }
+  #changelog h4 { margin: 10px 0 2px; font-size: 14px; }
+  #changelog ul { margin: 2px 0 8px; padding-left: 20px; }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <h1><span class="bike">🚲</span> 醍醐骑自行车</h1>
+  <h1><span class="bike">🚲</span> 醍醐骑自行车 <span class="ver">v1.2.0</span></h1>
   <div id="hud">
     <span class="pill">🏁 距离 <span id="dist">0</span> m</span>
     <span class="pill">🥛 醍醐瓶 <span id="milk">0</span></span>
@@ -89,6 +102,29 @@
         <button data-diff="fast">💨 疾风</button>
       </div>
       <button id="btnStart">开始骑行</button>
+      <details id="changelog">
+        <summary>📋 更新记录（当前 v1.2.0）</summary>
+        <h4>v1.2.0 · 2026-12-21 · 人物与技能</h4>
+        <ul>
+          <li>新增 3 个可选人物：😎 醍醐、🧢 青柠、🔥 火火，各有造型、车身配色和属性差异</li>
+          <li>新增主动技能（E 键 / 技能按钮）：🛡️ 无敌护盾撞碎障碍、👻 隐身穿行、💨 火焰冲刺</li>
+          <li>技能带冷却时间，收集醍醐瓶可减少 1 秒冷却；顶部和按钮都会显示技能状态</li>
+          <li>新增版本号与更新记录：标题旁显示版本，游戏内和仓库 CHANGELOG.md 都有完整记录</li>
+        </ul>
+        <h4>v1.1.0 · 2026-12-21 · 速度与体验</h4>
+        <ul>
+          <li>整体降速：默认「🐢 悠闲」难度，起步更慢、加速更平缓；另有「正常 / 疾风」可选</li>
+          <li>开局 3 秒倒计时，先收集一排醍醐瓶热身，第一个障碍来得更晚</li>
+          <li>障碍间距拉大、跳跃更飘、碰撞判定更宽容</li>
+          <li>越过障碍 +10、收集瓶子 +25 的飘字提示；新增暂停 ⏸ 和静音 🔊 按钮</li>
+        </ul>
+        <h4>v1.0.0 · 2026-12-21 · 首个版本</h4>
+        <ul>
+          <li>醍醐戴墨镜骑自行车的横版小游戏：跳跃（二段跳）、低头躲小鸟</li>
+          <li>障碍：石头、双石头、路锥、小鸟；收集醍醐瓶加分，最高分本地保存</li>
+          <li>键盘与手机触控都支持，单文件 HTML，无需安装依赖</li>
+        </ul>
+      </details>
     </div>
   </div>
   <div id="controls">
@@ -101,6 +137,7 @@
 
 <script>
 "use strict";
+const VERSION = "1.2.0";
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const $ = id => document.getElementById(id);

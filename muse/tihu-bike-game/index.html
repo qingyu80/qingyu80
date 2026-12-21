@@ -43,6 +43,12 @@
   #btnDuck { background: #2ea8a0; box-shadow: 0 6px 0 #1f7a73, 0 10px 18px rgba(0,0,0,.18); }
   #btnDuck:active { box-shadow: 0 2px 0 #1f7a73; }
   .hint { font-size: 13px; opacity: .75; text-align: center; }
+  #diffRow { display: flex; gap: 8px; }
+  #diffRow button { padding: 8px 18px; font-size: 15px; background: #fff; color: #23404d;
+    box-shadow: 0 4px 0 rgba(35,64,77,.25); border: 2px solid rgba(35,64,77,.18); }
+  #diffRow button.sel { background: #2ea8a0; color: #fff; border-color: #2ea8a0; box-shadow: 0 4px 0 #1f7a73; }
+  .iconBtn { padding: 4px 12px; font-size: 14px; background: rgba(255,255,255,.82); color: #23404d;
+    box-shadow: none; border: 2px solid rgba(35,64,77,.12); }
 </style>
 </head>
 <body>
@@ -53,12 +59,20 @@
     <span class="pill">🥛 醍醐瓶 <span id="milk">0</span></span>
     <span class="pill">⭐ 分数 <span id="score">0</span></span>
     <span class="pill">🏆 最高 <span id="best">0</span></span>
+    <span class="pill">🚴 速度 <span id="gear">悠闲</span></span>
+    <button class="iconBtn" id="btnPause" title="暂停/继续">⏸</button>
+    <button class="iconBtn" id="btnMute" title="声音开关">🔊</button>
   </div>
   <div id="stage">
     <canvas id="game"></canvas>
     <div id="overlay">
       <div class="big" id="ovTitle">醍醐出发啦！</div>
-      <div class="sub" id="ovText">跳过石头和路锥，低头躲开小鸟，收集路上的醍醐瓶。<br>骑得越远，速度越快哦。</div>
+      <div class="sub" id="ovText">跳过石头和路锥，低头躲开小鸟，收集路上的醍醐瓶。<br>先慢慢骑，适应了再加速。</div>
+      <div id="diffRow">
+        <button data-diff="easy" class="sel">🐢 悠闲</button>
+        <button data-diff="normal">🚲 正常</button>
+        <button data-diff="fast">💨 疾风</button>
+      </div>
       <button id="btnStart">开始骑行</button>
     </div>
   </div>
@@ -89,24 +103,30 @@ window.addEventListener("resize", resize);
 
 // ---------- state ----------
 const S = {
-  mode: "ready",           // ready | playing | paused | over
+  mode: "ready",           // ready | countdown | playing | paused | over
+  diff: "easy", muted: false, countdown: 0,
   t: 0, dist: 0, milk: 0, score: 0,
   best: +(localStorage.getItem("tihu-bike-best") || 0),
-  speed: 5.2, shake: 0, flash: 0,
+  speed: 3.4, shake: 0, flash: 0,
 };
 $("best").textContent = S.best;
 
 const rider = { x: 120, y: 0, vy: 0, jumps: 0, duck: false, wheel: 0, pedal: 0 };
-let obstacles = [], bottles = [], clouds = [], trees = [], particles = [];
-let spawnIn = 70, bottleIn = 160;
+let obstacles = [], bottles = [], clouds = [], trees = [], particles = [], floaters = [];
+let spawnIn = 170, bottleIn = 90;
+const DIFF = {
+  easy:   { label: "悠闲", start: 3.4, max: 7.0,  ramp: 1100 },
+  normal: { label: "正常", start: 4.4, max: 9.0,  ramp: 800 },
+  fast:   { label: "疾风", start: 5.6, max: 11.5, ramp: 550 },
+};
 
 for (let i = 0; i < 7; i++) clouds.push({ x: Math.random() * 1200, y: 24 + Math.random() * 110, s: .6 + Math.random() * .9 });
 for (let i = 0; i < 9; i++) trees.push({ x: i * 150 + Math.random() * 70, s: .8 + Math.random() * .7 });
 
 function reset() {
-  S.t = 0; S.dist = 0; S.milk = 0; S.score = 0; S.speed = 5.2; S.shake = 0; S.flash = 0;
+  S.t = 0; S.dist = 0; S.milk = 0; S.score = 0; S.speed = DIFF[S.diff].start; S.shake = 0; S.flash = 0;
   rider.y = groundY; rider.vy = 0; rider.jumps = 0; rider.duck = false;
-  obstacles = []; bottles = []; particles = []; spawnIn = 80; bottleIn = 150;
+  obstacles = []; bottles = []; particles = []; floaters = []; spawnIn = 200; bottleIn = 100;
   updateHud();
 }
 function updateHud() {
@@ -114,11 +134,13 @@ function updateHud() {
   $("milk").textContent = S.milk;
   $("score").textContent = S.score;
   $("best").textContent = S.best;
+  $("gear").textContent = DIFF[S.diff].label;
 }
 
 // ---------- sound (tiny beeps, no assets) ----------
 let audio = null;
 function beep(freq, dur, type, vol) {
+  if (S.muted) return;
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
     const o = audio.createOscillator(), g = audio.createGain();
@@ -131,13 +153,15 @@ function beep(freq, dur, type, vol) {
 
 // ---------- actions ----------
 function start() {
-  reset(); S.mode = "playing"; overlay.classList.add("hidden"); beep(660, .12, "triangle");
+  reset(); S.mode = "countdown"; S.countdown = 150;   // ~2.5s to get ready
+  overlay.classList.add("hidden"); beep(520, .12, "triangle");
 }
+function floater(x, y, text, color) { floaters.push({ x, y, text, color: color || "#ff8a3d", life: 1 }); }
 function jump() {
   if (S.mode === "ready" || S.mode === "over") { start(); return; }
   if (S.mode !== "playing") return;
   if (rider.jumps < 2) {
-    rider.vy = rider.jumps === 0 ? -13.2 : -10.5;
+    rider.vy = rider.jumps === 0 ? -12.2 : -9.6;
     rider.jumps++; rider.duck = false;
     beep(rider.jumps === 1 ? 520 : 760, .1, "triangle");
     burst(rider.x, rider.y, 6, "#ffffff");
@@ -187,29 +211,38 @@ function update() {
   for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += .18; }
   if (S.shake > 0) S.shake *= .88;
   if (S.flash > 0) S.flash -= .04;
+  floaters = floaters.filter(f => (f.life -= .016) > 0);
+  for (const f of floaters) f.y -= .9;
+  if (S.mode === "countdown") {
+    rider.y = groundY;
+    if (--S.countdown <= 0) { S.mode = "playing"; beep(880, .18, "triangle"); floater(rider.x + 30, rider.y - 150, "出发！", "#2ea8a0"); }
+    else if (S.countdown % 50 === 0) beep(520, .1, "triangle");
+    return;
+  }
   if (S.mode !== "playing") { rider.y = groundY; return; }
 
-  S.speed = Math.min(11.5, 5.2 + S.dist / 420);
-  S.dist += S.speed * .055;
+  const d = DIFF[S.diff];
+  S.speed = Math.min(d.max, d.start + S.dist / d.ramp);
+  S.dist += S.speed * .045;
   S.score = Math.floor(S.dist) + S.milk * 25;
   if (S.t % 6 === 0) updateHud();
 
   // rider physics
-  rider.vy += .68; rider.y += rider.vy;
+  rider.vy += .56; rider.y += rider.vy;
   if (rider.y >= groundY) {
     if (rider.vy > 6) burst(rider.x, groundY, 8, "#d9c9a8");
     rider.y = groundY; rider.vy = 0; rider.jumps = 0;
   }
 
-  if (--spawnIn <= 0) { spawnObstacle(); spawnIn = 62 + Math.random() * 55 - Math.min(22, S.speed * 1.6); }
-  if (--bottleIn <= 0) { spawnBottles(); bottleIn = 190 + Math.random() * 160; }
+  if (--spawnIn <= 0) { spawnObstacle(); spawnIn = 105 + Math.random() * 70 - Math.min(26, S.speed * 2); }
+  if (--bottleIn <= 0) { spawnBottles(); bottleIn = 220 + Math.random() * 170; }
 
   const box = riderBox();
   for (const o of obstacles) {
-    o.x -= S.speed + (o.kind === "bird" ? 1.6 : 0);
+    o.x -= S.speed + (o.kind === "bird" ? .9 : 0);
     const ob = obstacleBox(o);
     if (overlap(box, ob)) { gameOver(o.kind === "bird" ? "哎呀，撞到小鸟啦！🐦" : "哎呀，撞上啦！💥"); return; }
-    if (!o.passed && o.x + o.w < rider.x) { o.passed = true; S.score += 5; }
+    if (!o.passed && o.x + o.w < rider.x) { o.passed = true; S.score += 10; floater(rider.x + 26, rider.y - 128, "+10"); }
   }
   obstacles = obstacles.filter(o => o.x > -120);
 
@@ -217,15 +250,15 @@ function update() {
     b.x -= S.speed;
     if (!b.got && Math.abs(b.x - (rider.x + 6)) < 46 && Math.abs(b.y - (rider.y - 58)) < 58) {
       b.got = true; S.milk++; S.flash = 1; beep(980, .12, "sine", .07);
-      burst(b.x, b.y, 12, "#ffd34d"); updateHud();
+      burst(b.x, b.y, 12, "#ffd34d"); floater(b.x, b.y - 30, "+25 🥛", "#e0a100"); updateHud();
     }
   }
   bottles = bottles.filter(b => !b.got && b.x > -60);
 }
 function riderBox() {
   // forgiving hitbox around bike + body; ducking lowers the top
-  const top = rider.duck ? rider.y - 62 : rider.y - 96;
-  return { x: rider.x - 34, y: top, w: 76, h: rider.y - top - 4 };
+  const top = rider.duck ? rider.y - 58 : rider.y - 90;
+  return { x: rider.x - 28, y: top, w: 62, h: rider.y - top - 6 };
 }
 function obstacleBox(o) {
   if (o.kind === "bird") return { x: o.x + 6, y: groundY - 104 + Math.sin(S.t * .18 + o.phase) * 7, w: o.w - 12, h: 24 };
@@ -284,6 +317,19 @@ function draw() {
     ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  ctx.textAlign = "center"; ctx.font = "900 19px sans-serif";
+  for (const f of floaters) {
+    ctx.globalAlpha = Math.max(0, f.life); ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+  if (S.mode === "countdown") {
+    const n = Math.ceil(S.countdown / 50);
+    ctx.fillStyle = "rgba(35,64,77,.35)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.font = "900 76px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(n, W / 2, H / 2 + 10);
+    ctx.font = "700 19px sans-serif"; ctx.fillText("准备好…跳跃躲障碍，低头躲小鸟", W / 2, H / 2 + 52);
+  }
   if (S.flash > 0) { ctx.fillStyle = "rgba(255,211,77," + (S.flash * .16) + ")"; ctx.fillRect(0, 0, W, H); }
   if (S.mode === "paused") {
     ctx.fillStyle = "rgba(35,64,77,.45)"; ctx.fillRect(0, 0, W, H);
@@ -433,6 +479,17 @@ function frame() { update(); draw(); requestAnimationFrame(frame); }
 resize(); reset(); frame();
 
 $("btnStart").addEventListener("click", start);
+document.querySelectorAll("#diffRow button").forEach(b => b.addEventListener("click", () => {
+  S.diff = b.dataset.diff;
+  document.querySelectorAll("#diffRow button").forEach(x => x.classList.toggle("sel", x === b));
+  updateHud(); beep(700, .07, "triangle");
+}));
+$("btnPause").addEventListener("click", () => {
+  if (S.mode === "playing" || S.mode === "paused") S.mode = S.mode === "playing" ? "paused" : "playing";
+});
+$("btnMute").addEventListener("click", e => {
+  S.muted = !S.muted; e.currentTarget.textContent = S.muted ? "🔇" : "🔊";
+});
 $("btnJump").addEventListener("pointerdown", e => { e.preventDefault(); jump(); });
 const duckBtn = $("btnDuck");
 duckBtn.addEventListener("pointerdown", e => { e.preventDefault(); setDuck(true); });

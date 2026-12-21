@@ -37,7 +37,7 @@ python3 "$HERE/make_icon.py"
   "$BUILD/res.zip"
 
 # 3. Compile Java -> dex
-javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
+javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/classes" \
   "$HERE/app/src/main/java/com/qingyu80/tihubike/MainActivity.java"
 "$BT/d8" --lib "$ANDROID_JAR" --output "$BUILD/dex" \
   "$BUILD/classes/com/qingyu80/tihubike/MainActivity.class"

@@ -1,6 +1,6 @@
 # 更新记录 · 醍醐骑自行车
 
-当前版本：**v1.2.0**
+当前版本：**v1.3.0**
 
 ## 版本号规则
 
@@ -12,6 +12,38 @@
 
 每次更新都要同步修改三处：游戏标题旁的版本号、游戏内「更新记录」面板、本文件。
 README 里的「当前版本」也要跟着改。
+
+---
+
+## v1.3.0 · 2026-12-21 · Android APK 版
+
+### 新增 Android 安装包
+
+- 新增可直接安装的 APK，游戏本体仍是单文件 `index.html`，由一个极简原生 WebView 壳加载
+- 包名 `com.qingyu80.tihubike`，versionName 1.3.0 / versionCode 10300
+- 最低支持 Android 7.0（API 24），目标 Android 14（API 34），竖屏横屏都能玩
+- 不申请网络权限，完全离线；最高分通过 WebView DOM Storage 保存在 App 内
+- 游玩时保持屏幕常亮，切后台自动暂停 WebView，旋转屏幕不重开一局
+- 自带启动图标（戴墨镜的醍醐 + 自行车），各分辨率齐全
+
+### 签名与构建
+
+- APK 已用自签名证书签名并通过 `apksigner verify` 验证（v2/v3 签名）
+- 安装时 Android 会提示未知来源，选「仍然安装」即可；后续版本用同一把钥匙签名可覆盖升级
+- 仓库新增 `android/` 目录：MainActivity 源码、AndroidManifest、图标生成脚本、
+  一键构建脚本 `build_apk.sh`（只需 JDK 17 + Android SDK build-tools，不需要 Gradle）
+- 签名钥匙和密码不进仓库，只通过环境变量传给构建脚本
+
+### 开发者测试登录
+
+- 打开游戏先进入登录页，测试账号 **admin** / 密码 **admin**（登录页上也有提示）
+- 登录成功后状态保存在本地，下次打开免登录；顶部「🚪 退出」可退出登录
+- 账号密码写死在客户端，仅作开发者测试门禁，不是正式账号系统，不要放敏感数据
+
+### iOS 版源码
+
+- 新增 `ios/` 目录：SwiftUI + WKWebView 壳、XcodeGen 工程描述（Bundle ID 同为 `com.qingyu80.tihubike`，版本 1.3.0 / 10300）
+- iOS 无法像 Android 一样自签名分发，仓库不提供 IPA；`ios/README.md` 说明了免费 Apple ID 真机调试（7 天过期）、TestFlight（需付费开发者账号）、Safari 添加到主屏幕三种安装方式
 
 ---
 

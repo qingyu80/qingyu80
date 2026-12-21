@@ -1,0 +1,36 @@
+# XcodeGen spec: run `xcodegen generate` in this folder to create TihuBike.xcodeproj
+# Then open it in Xcode, pick your signing team, and run on your iPhone.
+name: TihuBike
+options:
+  bundleIdPrefix: com.qingyu80
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  TihuBike:
+    type: application
+    platform: iOS
+    sources:
+      - path: TihuBike
+    resources:
+      - path: ../index.html
+        name: index.html
+    info:
+      path: TihuBike/Info.plist
+      properties:
+        CFBundleDisplayName: 醍醐骑自行车
+        UILaunchStoryboardName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.qingyu80.tihubike
+        MARKETING_VERSION: "1.3.0"
+        CURRENT_PROJECT_VERSION: "10300"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        # Signing: set your own team in Xcode (Signing & Capabilities).
+        # A free Apple ID works for 7-day on-device testing; TestFlight /
+        # App Store distribution needs a paid Apple Developer account.
+        CODE_SIGN_STYLE: Automatic
